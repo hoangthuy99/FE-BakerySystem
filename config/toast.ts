@@ -1,7 +1,3 @@
-/**
- * @authors Huynh and Hue
- */
-
 // Cấu hình toast notification (thông báo popup)
 import { ToasterProps } from "react-hot-toast";
 
@@ -26,6 +22,13 @@ export const toastConfig: ToasterProps = {
     error: {
       iconTheme: {
         primary: "#ef4444",
+        secondary: "#fff",
+      },
+    },
+    // Màu icon cảnh báo
+    warning: {
+      iconTheme: {
+        primary: "#f59e0b", // vàng (amber-500)
         secondary: "#fff",
       },
     },

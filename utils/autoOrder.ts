@@ -1,44 +1,32 @@
 /**
- * @authors Huynh and Hue
- * MODULE: TỰ ĐỘNG ĐẶT HÀNG (AUTO ORDERING)
- *
- * Logic:
- * - Trigger: Chỉ chạy kiểm tra vào 2 khung giờ: 12:00 và 17:00
- * - Condition A: Current Stock < Reorder Point
- * - Condition B: Không có đơn PENDING cho sản phẩm đó
- * - Ngoại lệ: Bỏ qua drinks
+ * MODULE: AUTO ORDERING
  */
 
-import { Product, Inventory, AutoOrderCheckResult } from "../types";
-import {
-  FactoryRequest,
-  getActiveFactoryRequestsToday,
-  createFactoryRequest,
-} from "../api/factoryRequests";
+import { Product, Inventory, AutoOrderCheckResult, FactoryRequestExtended } from "../types";
+import { factoryRequestApi } from "@/api/api";
 import { dateHelper, getLocalBusinessDate } from "@/utils/date";
 
-// Cấu hình mặc định
+/* ================= CONFIG ================= */
+
 export const AUTO_ORDER_CONFIG = {
-  CHECK_HOURS: [12, 17], // Giờ kiểm tra tự động
-  DEFAULT_START_QUANTITY: 20, // Số lượng đầu ngày
-  MIN_ORDER_QUANTITY: 1, // [FIX] Đổi từ 10 thành 1 để không tự động cộng 10
-  DEFAULT_REORDER_POINT: 5, // Điểm đặt hàng lại mặc định
-  DEFAULT_ETA_MINUTES: 5, // Thời gian giao hàng dự kiến (phút)
-  EXCLUDED_TYPES: ["drink", "alcohol"] as const, // Loại sản phẩm không đặt tự động
+  CHECK_HOURS: [12, 17],
+  DEFAULT_START_QUANTITY: 20,
+  MIN_ORDER_QUANTITY: 1,
+  DEFAULT_REORDER_POINT: 5,
+  DEFAULT_ETA_MINUTES: 5,
+  EXCLUDED_TYPES: ["drink", "alcohol"] as const,
 };
 
-// Kiểm tra có phải giờ đặt hàng tự động không
-export function isAutoOrderTime(currentHour: number): boolean {
-  return AUTO_ORDER_CONFIG.CHECK_HOURS.includes(currentHour);
+/* ================= HELPERS ================= */
+
+export function isAutoOrderTime(hour: number): boolean {
+  return AUTO_ORDER_CONFIG.CHECK_HOURS.includes(hour);
 }
 
-// Kiểm tra sản phẩm có nên bỏ qua không (drinks, alcohol)
 export function shouldSkipProduct(product: Product): boolean {
   return AUTO_ORDER_CONFIG.EXCLUDED_TYPES.includes(product.type as any);
 }
 
-// Tính số lượng đã bán trong ngày
-// Sold Today = Start of Day Quantity - Current Stock
 export function calculateSoldToday(
   currentStock: number,
   startOfDayQuantity: number = AUTO_ORDER_CONFIG.DEFAULT_START_QUANTITY
@@ -46,165 +34,162 @@ export function calculateSoldToday(
   return Math.max(0, startOfDayQuantity - currentStock);
 }
 
-// Tính số lượng cần đặt
-// Gap = Doanh số trung bình hàng ngày - Đã bán hôm nay
-// Nếu Gap nhỏ hơn số lượng đặt tối thiểu, sẽ đặt bằng số lượng tối thiểu.
 export function calculateOrderQuantity(averageDailySales: number, soldToday: number): number {
   const gap = averageDailySales - soldToday;
-
-  // [FIX] Logic được làm rõ:
-  // 1. Tính toán số lượng cần bù (gap).
-  // 2. So sánh với số lượng đặt tối thiểu (hiện là 1).
-  // 3. Luôn lấy số lớn hơn để đảm bảo không đặt hàng lắt nhắt dưới mức tối thiểu.
-  const quantityToOrder = Math.max(AUTO_ORDER_CONFIG.MIN_ORDER_QUANTITY, gap);
-
-  return Math.ceil(quantityToOrder); // Làm tròn lên số nguyên gần nhất
+  return Math.ceil(Math.max(AUTO_ORDER_CONFIG.MIN_ORDER_QUANTITY, gap));
 }
 
-// Kiểm tra một sản phẩm có cần đặt hàng không
+/* ================= CORE LOGIC ================= */
+
 export function checkProductNeedsOrder(
   product: Product,
   inventory: Inventory,
-  activeRequests: FactoryRequest[],
-  averageDailySales: number = 0, // [FIX] Mặc định là 0 thay vì 10
-  startOfDayQuantity: number = AUTO_ORDER_CONFIG.DEFAULT_START_QUANTITY
+  activeRequests: FactoryRequestExtended[],
+  averageDailySales = 0,
+  startOfDayQuantity = AUTO_ORDER_CONFIG.DEFAULT_START_QUANTITY
 ): AutoOrderCheckResult {
+  const reorderPoint = inventory.minThreshold ?? AUTO_ORDER_CONFIG.DEFAULT_REORDER_POINT;
+
   const result: AutoOrderCheckResult = {
-    product_id: product.product_id,
-    product_name: product.name,
-    current_stock: inventory.current_quantity,
-    reorder_point: inventory.min_threshold || AUTO_ORDER_CONFIG.DEFAULT_REORDER_POINT,
-    should_order: false,
-    suggested_quantity: 0,
+    productId: String(product.productId),
+    productName: product.name,
+    currentStock: inventory.currentQuantity,
+    reorderPoint: reorderPoint,
+    shouldOrder: false,
+    suggestedQuantity: 0,
   };
 
-  // Check 1: Bỏ qua drinks/alcohol
   if (shouldSkipProduct(product)) {
-    result.skip_reason = "飲み物・アルコールは自動発注対象外";
+    result.skipReason = "飲み物・アルコールは自動発注対象外";
     return result;
   }
 
-  // Check 2: Stock > Reorder Point => không cần đặt
-  if (inventory.current_quantity > result.reorder_point) {
-    result.skip_reason = "在庫が基準値以上";
+  if (inventory.currentQuantity > reorderPoint) {
+    result.skipReason = "在庫が基準値以上";
     return result;
   }
 
-  // Check 3: Đã có đơn PENDING/PARTIAL cho sản phẩm này
-  const hasPendingRequest = activeRequests.some((req) => req.product_id === product.product_id);
-  if (hasPendingRequest) {
-    result.skip_reason = "既に発注中の依頼があります";
+  const hasPending = activeRequests.some((r) => r.productId === String(product.productId));
+
+  if (hasPending) {
+    result.skipReason = "既に発注中の依頼があります";
     return result;
   }
 
-  // Tính số lượng cần đặt
-  const soldToday = calculateSoldToday(inventory.current_quantity, startOfDayQuantity);
-  const orderQuantity = calculateOrderQuantity(averageDailySales, soldToday);
+  const soldToday = calculateSoldToday(inventory.currentQuantity, startOfDayQuantity);
 
-  result.should_order = true;
-  result.suggested_quantity = orderQuantity;
+  result.shouldOrder = true;
+  result.suggestedQuantity = calculateOrderQuantity(averageDailySales, soldToday);
 
   return result;
 }
 
-// Kiểm tra tất cả sản phẩm và trả về danh sách cần đặt
+/* ================= FETCH ACTIVE REQUESTS ================= */
+
+async function getActiveFactoryRequestsToday(): Promise<FactoryRequestExtended[]> {
+  const today = getLocalBusinessDate("YYYY-MM-DD");
+
+  const res = await factoryRequestApi.getFactoryRequests({
+    date: today,
+    status: "PENDING",
+  });
+
+  return res.data;
+}
+
+/* ================= CHECK ALL ================= */
+
 export async function checkAllProductsForAutoOrder(
   products: Product[],
-  inventoryList: Inventory[],
-  averageDailySalesMap: Map<string, number> = new Map(), // product_id => avg sales
-  startOfDayQuantity: number = AUTO_ORDER_CONFIG.DEFAULT_START_QUANTITY
+  inventories: Inventory[],
+  averageDailySalesMap: Map<number, number> = new Map(),
+  startOfDayQuantity = AUTO_ORDER_CONFIG.DEFAULT_START_QUANTITY
 ): Promise<AutoOrderCheckResult[]> {
-  // Lấy danh sách requests đang active của ngày hôm nay
-  let activeRequests: FactoryRequest[] = [];
+  let activeRequests: FactoryRequestExtended[] = [];
+
   try {
-    activeRequests = await getActiveFactoryRequestsToday("PENDING");
-  } catch (error) {
-    console.error("Failed to get active requests:", error);
+    activeRequests = await getActiveFactoryRequestsToday();
+  } catch (e) {
+    console.error("Cannot load active requests", e);
   }
 
   const results: AutoOrderCheckResult[] = [];
 
   for (const product of products) {
-    const inventory = inventoryList.find((inv) => inv.product_id === product.product_id);
+    const inventory = inventories.find((i) => i.productId === product.productId);
 
-    if (!inventory) {
-      // Sản phẩm không có trong inventory (có thể là drink)
-      continue;
-    }
+    if (!inventory) continue;
 
-    const avgSales = averageDailySalesMap.get(product.product_id) || 0; // [FIX] Mặc định là 0
+    const avgSales = averageDailySalesMap.get(product.productId) ?? 0;
 
-    const result = checkProductNeedsOrder(
-      product,
-      inventory,
-      activeRequests,
-      avgSales,
-      startOfDayQuantity
+    results.push(
+      checkProductNeedsOrder(product, inventory, activeRequests, avgSales, startOfDayQuantity)
     );
-
-    results.push(result);
   }
 
   return results;
 }
 
-// Lấy danh sách sản phẩm cần đặt hàng
+export const ORDER_TYPE_LABEL: Record<"EAT_IN" | "TAKEAWAY", { label: string; className: string }> =
+  {
+    EAT_IN: {
+      label: "店内",
+      className: "bg-blue-100 text-blue-700",
+    },
+    TAKEAWAY: {
+      label: "持ち帰り",
+      className: "bg-orange-100 text-orange-700",
+    },
+  };
+
 export async function getProductsNeedingOrder(
   products: Product[],
-  inventoryList: Inventory[],
-  averageDailySalesMap: Map<string, number> = new Map()
-): Promise<AutoOrderCheckResult[]> {
-  const allResults = await checkAllProductsForAutoOrder(
-    products,
-    inventoryList,
-    averageDailySalesMap
-  );
+  inventories: Inventory[],
+  averageDailySalesMap?: Map<number, number>
+) {
+  const all = await checkAllProductsForAutoOrder(products, inventories, averageDailySalesMap);
 
-  return allResults.filter((r) => r.should_order);
+  return all.filter((r) => r.shouldOrder);
 }
 
-// Tạo ETA time (current time + minutes)
-export function createEtaTime(
-  minutesFromNow: number = AUTO_ORDER_CONFIG.DEFAULT_ETA_MINUTES
-): string {
-  const eta = dateHelper().add(minutesFromNow, "minute");
-  return eta.format("YYYY-MM-DDTHH:mm:ss");
+/* ================= EXECUTE ORDER ================= */
+
+export function createEtaTime(minutes = AUTO_ORDER_CONFIG.DEFAULT_ETA_MINUTES): string {
+  return dateHelper().add(minutes, "minute").format("YYYY-MM-DDTHH:mm:ss");
 }
 
-// Thực hiện auto-order cho một sản phẩm
 export async function executeAutoOrder(
-  productId: string,
+  productId: number,
   quantity: number,
   note?: string
-): Promise<FactoryRequest> {
+): Promise<FactoryRequestExtended> {
   const etaAt = createEtaTime();
-  const autoNote = note || `自動発注 (${getLocalBusinessDate("HH:mm:ss")})`;
 
-  return createFactoryRequest(productId, quantity, etaAt, autoNote);
+  return factoryRequestApi
+    .createFactoryRequest({
+      productId,
+      quantity,
+      etaAt,
+    })
+    .then((res) => res.data);
 }
 
-// Thực hiện auto-order cho tất cả sản phẩm cần đặt
-export async function executeAutoOrderForAll(
-  productsNeedingOrder: AutoOrderCheckResult[]
-): Promise<{
-  success: FactoryRequest[];
-  failed: Array<{ product_id: string; error: string }>;
-}> {
-  const success: FactoryRequest[] = [];
-  const failed: Array<{ product_id: string; error: string }> = [];
+export async function executeAutoOrderForAll(items: AutoOrderCheckResult[]) {
+  const success: FactoryRequestExtended[] = [];
+  const failed: { productId: number; error: string }[] = [];
 
-  for (const item of productsNeedingOrder) {
+  for (const item of items) {
     try {
-      const request = await executeAutoOrder(
-        item.product_id,
-        item.suggested_quantity,
-        `自動発注: ${item.product_name}`
+      const req = await executeAutoOrder(
+        Number(item.productId),
+        item.suggestedQuantity,
+        `自動発注: ${item.productName}`
       );
-      success.push(request);
-    } catch (error) {
+      success.push(req);
+    } catch (e) {
       failed.push({
-        product_id: item.product_id,
-        error: error instanceof Error ? error.message : String(error),
+        productId: Number(item.productId),
+        error: e instanceof Error ? e.message : String(e),
       });
     }
   }
@@ -212,25 +197,19 @@ export async function executeAutoOrderForAll(
   return { success, failed };
 }
 
-// Format giờ hiển thị cho UI
+/* ================= UI HELPERS ================= */
+
 export function formatAutoOrderSchedule(): string {
   return AUTO_ORDER_CONFIG.CHECK_HOURS.map((h) => `${h}:00`).join(" / ");
 }
 
-// Kiểm tra và hiển thị thời gian đến lần check tiếp theo
-export function getNextAutoOrderCheck(currentHour: number): { hour: number; isNow: boolean } {
-  const checkHours = AUTO_ORDER_CONFIG.CHECK_HOURS.sort((a, b) => a - b);
+export function getNextAutoOrderCheck(hour: number) {
+  const hours = [...AUTO_ORDER_CONFIG.CHECK_HOURS].sort((a, b) => a - b);
 
-  // Tìm giờ check tiếp theo
-  for (const hour of checkHours) {
-    if (currentHour < hour) {
-      return { hour, isNow: false };
-    }
-    if (currentHour === hour) {
-      return { hour, isNow: true };
-    }
+  for (const h of hours) {
+    if (hour < h) return { hour: h, isNow: false };
+    if (hour === h) return { hour: h, isNow: true };
   }
 
-  // Nếu đã qua tất cả giờ check trong ngày, trả về giờ đầu tiên của ngày mai
-  return { hour: checkHours[0], isNow: false };
+  return { hour: hours[0], isNow: false };
 }

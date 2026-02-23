@@ -29,7 +29,17 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   // Danh sách menu điều hướng
   const navItems = [
     { path: "/dashboard", icon: LayoutDashboard, label: "ダッシュボード" },
-    { path: "/", icon: ShoppingCart, label: "注文" },
+
+    {
+      path: "/orders",
+      icon: ShoppingCart,
+      label: "注文",
+      children: [
+        { path: "/orders/manage", label: "追加" }, // thêm / sửa
+        { path: "/orders/all", label: "全商品" }, // toàn bộ sản phẩm
+      ],
+    },
+
     { path: "/inventory", icon: Package, label: "在庫管理" },
     { path: "/history", icon: History, label: "注文履歴" },
   ];
@@ -59,22 +69,43 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         {/* Menu điều hướng */}
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-6">
           {navItems.map((item) => (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              className={({ isActive }) =>
-                `flex items-center rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200 ${
-                  isActive
-                    ? "bg-brand-50 text-brand-700 border-brand-100 border shadow-sm"
-                    : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                } `
-              }
-            >
-              <item.icon
-                className={`mr-3 h-5 w-5 ${location.pathname === item.path ? "text-brand-600" : "text-gray-400"}`}
-              />
-              {item.label}
-            </NavLink>
+            <div key={item.path}>
+              {/* MENU CHA */}
+              <NavLink
+                to={item.path}
+                className={({ isActive }) =>
+                  `flex items-center rounded-xl px-4 py-3 text-sm font-medium transition-all ${
+                    isActive
+                      ? "bg-brand-50 text-brand-700"
+                      : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                  }`
+                }
+              >
+                <item.icon className="mr-3 h-5 w-5 text-gray-400" />
+                {item.label}
+              </NavLink>
+
+              {/* MENU CON */}
+              {item.children && (
+                <div className="mt-1 ml-8 space-y-1">
+                  {item.children.map((child) => (
+                    <NavLink
+                      key={child.path}
+                      to={child.path}
+                      className={({ isActive }) =>
+                        `block rounded-lg px-4 py-2 text-sm ${
+                          isActive
+                            ? "bg-brand-100 text-brand-700"
+                            : "text-gray-500 hover:bg-gray-50"
+                        }`
+                      }
+                    >
+                      {child.label}
+                    </NavLink>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
 
@@ -104,17 +135,8 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               {formattedTime}
             </div>
 
-            {/* Input chọn giờ giả lập (đang comment) */}
             <div className="space-y-2">
-              <label className="block text-[10px] font-bold text-gray-400">
-                {/* 時間シミュレーション */}
-              </label>
-              {/* <input
-                type="time"
-                value={inputValue}
-                onChange={handleTimeChange}
-                className="focus:ring-brand-500 focus:border-brand-500 block w-full rounded border border-gray-300 bg-white p-2 text-xs text-gray-700 focus:ring-1"
-              /> */}
+              <label className="block text-[10px] font-bold text-gray-400"></label>
             </div>
           </div>
           {/* Chú thích quy định thời gian */}

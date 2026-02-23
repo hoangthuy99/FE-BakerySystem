@@ -5,8 +5,8 @@
 // Utilities xử lý datetime - Timezone: Asia/Ho_Chi_Minh (GMT+7)
 
 export const TIMEZONE = "Asia/Ho_Chi_Minh";
-export const DATETIME_FORMAT = "yyyy-MM-dd'T'HH:mm:ss"; // Format API
-export const DATE_FORMAT = "yyyy-MM-dd"; // Format date only
+export const DATETIME_FORMAT = "YYYY-MM-dd'T'HH:mm:ss"; // Format API
+export const DATE_FORMAT = "YYYY-MM-dd"; // Format date only
 
 // Parse datetime string từ API (hỗ trợ nhiều format)
 export function parseDateTime(dateStr: string | null | undefined): Date | null {
